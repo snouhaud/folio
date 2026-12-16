@@ -1,0 +1,94 @@
+#pragma once
+
+#include <QDBusAbstractAdaptor>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QObject>
+#include <QStringList>
+#include <QTimer>
+#include <QVariantList>
+
+class Windows;
+
+// A folder open somewhere: what it's called there, and when it was last
+// used, in milliseconds since the epoch.
+struct OpenFolder {
+    QString path;
+    QString name;
+    qint64 used = 0;
+};
+
+// Tells file choosers, which run in a process of their own, the folders this
+// Folio's windows show, and shows those another Folio was asked to open. Every `folio` is a process too, so each takes a bus
+// name with its own process in it; D-Bus lets go of the name with the
+// process, however that ends, so there's never a stale one to clean up.
+class OpenFoldersService : public QDBusAbstractAdaptor {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.omarchy.folio.OpenFolders")
+
+public:
+    explicit OpenFoldersService(Windows *windows, const QDBusConnection &bus, QObject *parent);
+
+    // Without a session bus, Folio runs on, and choosers don't know of it.
+    static bool registerOn(Windows *windows, QDBusConnection bus = QDBusConnection::sessionBus());
+
+    // Asks the Folio running as `pid` to Show() a folder.
+    static QDBusMessage showMessage(qint64 pid, const QString &folder, const QString &select);
+
+public slots:
+    // The folders, what each is called, and when it was last used.
+    QStringList Folders(QStringList &names, QList<qlonglong> &used);
+    // Goes to a folder in the window with the keyboard, with `select` picked
+    // in it unless that's empty. False when the window can't go anywhere.
+    bool Show(const QString &folder, const QString &select, const QDBusMessage &message);
+
+private:
+    Windows *m_windows;
+    QDBusConnection m_bus;
+};
+
+// The folders open elsewhere, for a file chooser's sidebar: asked of every
+// running Folio, without waiting on any of them, and those the terminals
+// are in, whichever app they're in.
+class OpenFolders : public QObject {
+    Q_OBJECT
+    // Each {name, path, icon, detail}, the one used last first. `detail` is
+    // the folder it's in, for two of the same name.
+    Q_PROPERTY(QVariantList folders READ folders NOTIFY changed)
+
+public:
+    static constexpr int most = 8;
+    // A Folio held up by a server that's gone isn't waited for longer.
+    static constexpr int patience = 1000;
+
+    explicit OpenFolders(const QDBusConnection &bus = QDBusConnection::sessionBus(), QObject *parent = nullptr);
+
+    QVariantList folders() const { return m_folders; }
+    Q_INVOKABLE void refresh();
+
+    // The folder each terminal is in, read from `proc`: that of the program
+    // running in it, or else of its shell, used when the terminal last took
+    // a key. Not home, where every terminal starts, nor the root.
+    static QList<OpenFolder> terminals(const QString &home, const QString &proc = QStringLiteral("/proc"),
+                                       const QString &pts = QStringLiteral("/dev/pts"));
+    // Where the terminals are read from; empty leaves them out.
+    void setProc(const QString &proc) { m_proc = proc; }
+
+    // The rows for what's open: each folder once, most recent first.
+    static QVariantList rows(QList<OpenFolder> open, const QString &home);
+
+signals:
+    void changed();
+
+private:
+    void ask(const QString &service);
+    void arrived();
+
+    QDBusConnection m_bus;
+    QVariantList m_folders;
+    QList<OpenFolder> m_found;
+    QString m_proc = QStringLiteral("/proc");
+    // Answers still to come; a refresh asked for meanwhile waits for them.
+    int m_waiting = 0;
+    bool m_again = false;
+};

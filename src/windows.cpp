@@ -1,16 +1,21 @@
 #include "windows.h"
 
+#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWindow>
+#include <QTimer>
 #include <QUrl>
+#include <algorithm>
 #include <utility>
 
 #include "backend.h"
 #include "fileops.h"
 #include "foreignparent.h"
+#include "openfolders.h"
 
 static void initQmlCache() {
     Q_INIT_RESOURCE(qmlcache_folio_core);
@@ -97,7 +102,12 @@ Backend *Windows::open(const QString &folder, const QString &select, QObject *ch
     }
     if (!parentWindow.isEmpty())
         ForeignParent::attach(window, parentWindow);
-    m_windows.prepend({main, {}});
+    m_windows.prepend({main, {}, QDateTime::currentMSecsSinceEpoch()});
+    // Used until it's left, as well as from when it's gone to.
+    connect(window, &QWindow::activeChanged, this, [this, window] {
+        if (Window *w = find(window))
+            w->used = QDateTime::currentMSecsSinceEpoch();
+    });
     connect(window, &QQuickWindow::closing, this, [this, window] { close(window); });
 
     if (select.isEmpty()) {
@@ -110,8 +120,76 @@ Backend *Windows::open(const QString &folder, const QString &select, QObject *ch
     return main.backend;
 }
 
+Windows::Window *Windows::here() {
+    if (m_windows.size() == 1)
+        return &m_windows.first();
+    for (Window &w : m_windows)
+        if (auto *window = qobject_cast<QWindow *>(w.main.item); window && window->isActive())
+            return &w;
+    return nullptr;
+}
+
+bool Windows::show(const Window &window, const QString &folder, const QString &select) {
+    auto *pane = window.main.item ? window.main.item->property("activePane").value<QObject *>() : nullptr;
+    auto *backend = pane ? pane->property("paneBackend").value<Backend *>() : nullptr;
+    if (!backend || backend->choosing() || pane->property("modalOpen").toBool())
+        return false;
+    if (select.isEmpty()) {
+        backend->showFolder(folder);
+    } else {
+        if (select.startsWith('.'))
+            backend->folder()->setShowHidden(true);
+        backend->showItem(folder + "/" + select);
+    }
+    return true;
+}
+
+void Windows::showHere(const QString &folder, const QString &select, std::function<void(bool)> done) {
+    if (m_windows.isEmpty()) {
+        done(false);
+        return;
+    }
+    if (const Window *w = here()) {
+        done(show(*w, folder, select));
+        return;
+    }
+    auto *wait = new QTimer(this);
+    wait->setSingleShot(true);
+    const auto arrived = [this, wait, folder, select, done = std::move(done)](bool late) {
+        const Window *w = here();
+        if (!w && late && !m_windows.isEmpty())
+            w = &*std::max_element(m_windows.cbegin(), m_windows.cend(),
+                                   [](const Window &a, const Window &b) { return a.used < b.used; });
+        if (!w && !late)
+            return;
+        wait->disconnect();
+        qGuiApp->disconnect(wait);
+        wait->deleteLater();
+        done(w && show(*w, folder, select));
+    };
+    connect(wait, &QTimer::timeout, this, [arrived] { arrived(true); });
+    // Once the window knows too.
+    connect(qGuiApp, &QGuiApplication::focusWindowChanged, wait, [arrived] { arrived(false); }, Qt::QueuedConnection);
+    wait->start(patience);
+}
+
 Backend *Windows::latest() const {
     return m_windows.isEmpty() ? nullptr : m_windows.first().main.backend;
+}
+
+QList<OpenFolder> Windows::openFolders() const {
+    QList<OpenFolder> folders;
+    for (const Window &w : m_windows) {
+        for (const Pane &pane : {w.main, w.split}) {
+            if (!pane.backend || pane.backend->choosing())
+                continue;
+            const QString path = pane.backend->path();
+            if (path.isEmpty() || FolderModel::isView(path) || path == pane.backend->trashPath())
+                continue;
+            folders << OpenFolder{path, pane.backend->title(), w.used};
+        }
+    }
+    return folders;
 }
 
 void Windows::close(QObject *window) {
