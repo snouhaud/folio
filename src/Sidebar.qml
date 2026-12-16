@@ -193,14 +193,15 @@ Rectangle {
     readonly property var keyedView: activeFocus && cursor >= viewsAt && cursor < devicesAt
                                     ? viewRows.itemAt(cursor - viewsAt)
                                     : null
-    readonly property var keyedOpen: activeFocus && cursor >= openAt ? openRepeater.itemAt(cursor - openAt) : null
+    // Looked up then too: these rows change as the list is asked for again.
+    function keyedOpen() { return activeFocus && cursor >= openAt ? openRepeater.itemAt(cursor - openAt) : null }
     function menuKey(event) {
         return ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.AltModifier))
             || event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
     }
     Keys.onShortcutOverride: (event) => event.accepted = menuKey(event) &&
         (keyedDrive !== null || keyedPlace() !== null ||
-         keyedOpen !== null || (keyedView !== null && keyedView.modelData.icon === "recent"))
+         keyedOpen() !== null || (keyedView !== null && keyedView.modelData.icon === "recent"))
     // Return has its own handler, which Keys calls before this one.
     Keys.onPressed: (event) => event.accepted = openDriveMenu(event)
     function showPlaceMenu(row, isPinned, near, at, openedWithShift) {
@@ -222,8 +223,8 @@ Rectangle {
                           event.key === Qt.Key_F10 && !!(event.modifiers & Qt.ShiftModifier))
         else if (keyedView && keyedView.modelData.icon === "recent")
             showRecentMenu(keyedView)
-        else if (keyedOpen)
-            showOpenFoldersMenu(keyedOpen)
+        else if (keyedOpen())
+            showOpenFoldersMenu(keyedOpen())
         else
             return false
         return true
