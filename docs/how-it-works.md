@@ -54,28 +54,17 @@ Code: [`workspace.cpp`](../src/workspace.cpp), [`filemanager1.cpp`](../src/filem
 ## A pinned share whose server may be gone
 
 ```mermaid
-sequenceDiagram
-    actor You
-    participant W as Window
-    participant T as Thread apart
-    participant G as GVfs
-    You->>W: Click a pinned share
-    alt No mount for it
-        W->>G: Mount it
-        G-->>W: Mounted, or why not
-    else Mounted already
-        W->>T: Is the folder there?
-        Note over W: Says it's connecting,<br>and goes on working
-        T->>G: Look at the folder
-        alt It's there
-            G-->>T: Yes
-            T-->>W: Yes
-            W->>You: The folder
-        else The server doesn't answer
-            G--xT: An error, or nothing
-            W->>You: Couldn't connect,<br>in 10 seconds at most
-        end
-    end
+flowchart TD
+    A["Click a pinned share"] --> B{"Does GVfs have a mount for it?"}
+    B -->|No| C["GVfs is asked to mount it"]
+    C --> D{"Mounted?"}
+    D -->|No| E["Says why not"]
+    D -->|Yes| F["Looked for on a thread apart, while the window goes on working"]
+    B -->|Yes| F
+    F --> G{"What comes first?"}
+    G -->|It's there| H["The folder"]
+    G -->|An error, or 10 seconds| I["Says it couldn't connect"]
+    G -->|Going somewhere else| J["Given up on, without a word"]
 ```
 
 GVfs keeps a mount whose server can't be reached any more, for example after leaving a VPN, and each look at it then takes seconds. Made by the window itself, those looks would freeze it.
