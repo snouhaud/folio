@@ -83,8 +83,8 @@ Rectangle {
     // Each plugin section's rows, then the row for its view.
     function sectionRows(section) { return section.view ? section.rows.concat([section.view]) : section.rows }
     readonly property var pluginRows: plugins.sections.reduce((all, section) => all.concat(sectionRows(section)), [])
-    // The folders open in other windows and in terminals come last, so they
-    // arrive without moving any row there already.
+    // The folders open in other windows, terminals and Obsidian come last, so
+    // they arrive without moving any row there already.
     readonly property var openFolders: typeof chooser !== "undefined" && chooser ? chooser.openFolders ?? null
                                      : typeof openElsewhere !== "undefined" ? openElsewhere : null
     readonly property var openRows: openFolders ? openFolders.folders : []
@@ -395,6 +395,7 @@ Rectangle {
         // A quiet second line under the name, for what's too long to sit
         // beside it in the narrow sidebar.
         property string detail
+        property int detailElide: Text.ElideRight
         // Room at the row's far end (its left, when mirrored), for the dismiss
         // button over it. Padding isn't mirrored by itself.
         readonly property real endPadding: dismiss.visible ? dismiss.implicitWidth + 6 : 14
@@ -455,7 +456,7 @@ Rectangle {
                     horizontalAlignment: Text.AlignLeft
                     visible: row.detail.length > 0
                     text: row.detail
-                    elide: Text.ElideRight
+                    elide: row.detailElide
                     color: theme.secondaryForeground
                     size: 11
                 }
@@ -814,6 +815,8 @@ Rectangle {
                     dropPath: modelData.path
                     text: modelData.name
                     detail: modelData.detail
+                    // A path's end is what tells two of the same name apart.
+                    detailElide: Text.ElideLeft
                     glyph: modelData.icon
                     active: sidebar.target.path === modelData.path
                     onClicked: sidebar.go(modelData.path)

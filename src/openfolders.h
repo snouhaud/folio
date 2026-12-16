@@ -49,8 +49,8 @@ private:
 };
 
 // The folders open elsewhere, for a window's sidebar: asked of every
-// running Folio, without waiting on any of them, and those the terminals
-// are in, whichever app they're in.
+// running Folio, without waiting on any of them, those the terminals are
+// in, whichever app they're in, and those of the notes open in Obsidian.
 class OpenFolders : public QObject {
     Q_OBJECT
     // Each {name, path, icon, detail}, the one used last first. `detail` is
@@ -58,7 +58,7 @@ class OpenFolders : public QObject {
     Q_PROPERTY(QVariantList folders READ folders NOTIFY changed)
 
 public:
-    static constexpr int most = 8;
+    static constexpr int most = 12;
     // A Folio held up by a server that's gone isn't waited for longer.
     static constexpr int patience = 1000;
 
@@ -72,7 +72,13 @@ public:
     // a key. Not home, where every terminal starts, nor the root.
     static QList<OpenFolder> terminals(const QString &home, const QString &proc = QStringLiteral("/proc"),
                                        const QString &pts = QStringLiteral("/dev/pts"));
-    // Where the terminals are read from; empty leaves them out.
+    // The folder of each note (or other file) in a tab of Obsidian's, from
+    // what it keeps in `config` of its vaults, while it runs, which `proc`
+    // tells. It doesn't keep when each was used, only which is in front: the
+    // others come after everything else, the one opened last first.
+    static QList<OpenFolder> notes(const QString &config, const QString &proc = QStringLiteral("/proc"));
+    // Where the terminals, and whether Obsidian runs, are read from; empty
+    // leaves both out.
     void setProc(const QString &proc) { m_proc = proc; }
     // What this process's other windows show, for a window's own list: it's
     // had from here, as over the bus the window itself would be in it.
