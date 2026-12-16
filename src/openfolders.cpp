@@ -22,14 +22,14 @@ static const QString servicePrefix = QStringLiteral("org.omarchy.folio.OpenFolde
 static const QString objectPath = QStringLiteral("/org/omarchy/folio/OpenFolders");
 static const QString interfaceName = QStringLiteral("org.omarchy.folio.OpenFolders");
 
-OpenFoldersService::OpenFoldersService(Windows *windows, QObject *parent)
-    : QDBusAbstractAdaptor(parent), m_windows(windows) {}
+OpenFoldersService::OpenFoldersService(Windows *windows, const QDBusConnection &bus, QObject *parent)
+    : QDBusAbstractAdaptor(parent), m_windows(windows), m_bus(bus) {}
 
 bool OpenFoldersService::registerOn(Windows *windows, QDBusConnection bus) {
     if (!bus.isConnected())
         return false;
     auto *object = new QObject(windows);
-    new OpenFoldersService(windows, object);
+    new OpenFoldersService(windows, bus, object);
     if (bus.registerObject(objectPath, object)
         && bus.registerService(servicePrefix + QString::number(QCoreApplication::applicationPid())))
         return true;
@@ -45,6 +45,25 @@ QStringList OpenFoldersService::Folders(QStringList &names, QList<qlonglong> &us
         used << folder.used;
     }
     return paths;
+}
+
+QDBusMessage OpenFoldersService::showMessage(qint64 pid, const QString &folder, const QString &select) {
+    QDBusMessage message = QDBusMessage::createMethodCall(servicePrefix + QString::number(pid), objectPath,
+                                                          interfaceName, QStringLiteral("Show"));
+    message << folder << select;
+    return message;
+}
+
+bool OpenFoldersService::Show(const QString &folder, const QString &select, const QDBusMessage &message) {
+    // Answered once the window is known, which can take the keyboard
+    // arriving there.
+    message.setDelayedReply(true);
+    if (!folder.startsWith('/')) {
+        m_bus.send(message.createReply(false));
+        return false;
+    }
+    m_windows->showHere(folder, select, [bus = m_bus, message](bool shown) { bus.send(message.createReply(shown)); });
+    return false;
 }
 
 OpenFolders::OpenFolders(const QDBusConnection &bus, QObject *parent) : QObject(parent), m_bus(bus) {}

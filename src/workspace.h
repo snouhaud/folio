@@ -1,0 +1,45 @@
+#pragma once
+
+#include <QByteArray>
+#include <QDBusConnection>
+#include <QString>
+#include <functional>
+
+class Windows;
+
+// The workspace in front, asked of Hyprland, so that a folder another app
+// opens goes to the Folio already there rather than to one more window. A
+// Folio on another workspace is left as it is.
+class Workspace {
+public:
+    // Hyprland's answer is there at once, or it isn't coming.
+    static constexpr int patience = 300;
+    // A Folio held up by a server that's gone isn't waited for longer.
+    static constexpr int folioPatience = 1000;
+
+    // `socket` is where Hyprland takes requests. With an empty one, there's
+    // no telling what's on the workspace, and never a Folio to go to.
+    explicit Workspace(const QString &socket = {}, const QDBusConnection &bus = QDBusConnection::sessionBus());
+    // The running Hyprland's, when Folio's windows are on it.
+    static QString runningSocket();
+
+    struct Window {
+        QString address;
+        qint64 pid = 0;
+        bool focused = false;
+    };
+    // The Folio used last on the workspace in front, from what Hyprland says
+    // of its monitors and windows. No address when there's none.
+    static Window folio(const QByteArray &monitors, const QByteArray &clients);
+
+    // Shows `folder`, with `select` picked in it, in the Folio on the
+    // workspace in front, and says whether one took it. `windows` are this
+    // process's own, if it has any.
+    void show(Windows *windows, const QString &folder, const QString &select, std::function<void(bool)> done) const;
+
+private:
+    QByteArray ask(const QByteArray &request) const;
+
+    QString m_socket;
+    QDBusConnection m_bus;
+};
