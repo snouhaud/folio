@@ -20,7 +20,8 @@ public:
     // `socket` is where Hyprland takes requests. With an empty one, there's
     // no telling what's on the workspace, and never a Folio to go to.
     explicit Workspace(const QString &socket = {}, const QDBusConnection &bus = QDBusConnection::sessionBus());
-    // The running Hyprland's, when Folio's windows are on it.
+    // The running Hyprland's, when Folio's windows are on it. Empty with
+    // reuseWindow=false in folio.conf, for a new window each time.
     static QString runningSocket();
 
     struct Window {

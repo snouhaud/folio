@@ -31,4 +31,7 @@ private:
 
     Windows *m_windows;
     Workspace m_workspace;
+    // Whether it's the running Hyprland's, looked up for each request, as
+    // folio.conf can say not to.
+    bool m_running = false;
 };
