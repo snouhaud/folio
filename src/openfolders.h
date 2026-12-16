@@ -2,6 +2,7 @@
 
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
+#include <QDBusMessage>
 #include <QObject>
 #include <QStringList>
 #include <QTimer>
@@ -18,7 +19,7 @@ struct OpenFolder {
 };
 
 // Tells file choosers, which run in a process of their own, the folders this
-// Folio's windows show. Every `folio` is a process too, so each takes a bus
+// Folio's windows show, and shows those another Folio was asked to open. Every `folio` is a process too, so each takes a bus
 // name with its own process in it; D-Bus lets go of the name with the
 // process, however that ends, so there's never a stale one to clean up.
 class OpenFoldersService : public QDBusAbstractAdaptor {
@@ -26,17 +27,24 @@ class OpenFoldersService : public QDBusAbstractAdaptor {
     Q_CLASSINFO("D-Bus Interface", "org.omarchy.folio.OpenFolders")
 
 public:
-    explicit OpenFoldersService(Windows *windows, QObject *parent);
+    explicit OpenFoldersService(Windows *windows, const QDBusConnection &bus, QObject *parent);
 
     // Without a session bus, Folio runs on, and choosers don't know of it.
     static bool registerOn(Windows *windows, QDBusConnection bus = QDBusConnection::sessionBus());
 
+    // Asks the Folio running as `pid` to Show() a folder.
+    static QDBusMessage showMessage(qint64 pid, const QString &folder, const QString &select);
+
 public slots:
     // The folders, what each is called, and when it was last used.
     QStringList Folders(QStringList &names, QList<qlonglong> &used);
+    // Goes to a folder in the window with the keyboard, with `select` picked
+    // in it unless that's empty. False when the window can't go anywhere.
+    bool Show(const QString &folder, const QString &select, const QDBusMessage &message);
 
 private:
     Windows *m_windows;
+    QDBusConnection m_bus;
 };
 
 // The folders open elsewhere, for a file chooser's sidebar: asked of every
