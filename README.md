@@ -8,6 +8,8 @@
 > - **Folders open on the workspace you're on**, in the Files window already there (Hyprland).
 > - **Pins of network shares that last** while disconnected. The Network view and pins by address are [#514](https://github.com/omacom/folio/pull/514), by its authors; this fork converts older pins, and keeps the window going when a mounted server stops answering.
 >
+> [How these work](docs/how-it-works.md), in diagrams.
+>
 > To build it: `bin/build`, then run `build/folio`.
 
 ![Files showing a folder of photos in the grid](docs/grid.png)
