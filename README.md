@@ -1,5 +1,15 @@
 # Files
 
+> **This is a fork** of [omacom/folio](https://github.com/omacom/folio), Omarchy's file manager, with additions of its own. It isn't the official version: for that, and for bugs in it, go there.
+>
+> What's added, on the `snouhaud` branch:
+>
+> - **Open Folders** at the foot of the sidebar, in windows and in Open and Save dialogs: those of other Files windows, of terminals, and of the notes open in Obsidian. A right-click on it picks which.
+> - **Folders open on the workspace you're on**, in the Files window already there (Hyprland).
+> - **Pins of network shares that last** while disconnected. The Network view and pins by address are [#514](https://github.com/omacom/folio/pull/514), by its authors; this fork converts older pins, and keeps the window going when a mounted server stops answering.
+>
+> To build it: `bin/build`, then run `build/folio`.
+
 ![Files showing a folder of photos in the grid](docs/grid.png)
 
 Files (`folio`) is Omarchy's file manager. It's one quiet window that follows your Omarchy theme and language, works from the keyboard, and never crawls your home folder in the background: folders are read when you open them, and thumbnails are made when a tile needs one, shared with every other app through `~/.cache/thumbnails`.
