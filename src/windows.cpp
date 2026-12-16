@@ -16,6 +16,7 @@
 #include "backend.h"
 #include "fileops.h"
 #include "foreignparent.h"
+#include "mounter.h"
 #include "openfolders.h"
 
 static void initQmlCache() {
@@ -153,7 +154,10 @@ bool Windows::show(const Window &window, const QString &folder, const QString &s
     auto *backend = pane->property("paneBackend").value<Backend *>();
     if (!backend || backend->choosing())
         return false;
-    if (select.isEmpty()) {
+    if (select.isEmpty() && !Mounter::mountOf(folder).isEmpty()) {
+        // Looked for first: its server may be gone.
+        backend->visit(folder);
+    } else if (select.isEmpty()) {
         backend->showFolder(folder);
     } else {
         if (select.startsWith('.'))

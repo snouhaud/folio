@@ -75,6 +75,9 @@ public:
     // tells. It doesn't keep when each was used, only which is in front: the
     // others come after everything else, the one opened last first.
     static QList<OpenFolder> notes(const QString &config, const QString &proc = QStringLiteral("/proc"));
+    // How the notes are read instead: tests have no server to lose.
+    using NotesReader = std::function<QList<OpenFolder>()>;
+    static void setNotesReader(NotesReader reader);
     // Where the terminals, and whether Obsidian runs, are read from; empty
     // leaves both out.
     void setProc(const QString &proc) { m_proc = proc; }
@@ -91,6 +94,7 @@ signals:
 
 private:
     void askOthers();
+    void askObsidian();
     void ask(const QString &service);
     void arrived();
     void readSources();

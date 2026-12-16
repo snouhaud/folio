@@ -31,6 +31,13 @@ Rectangle {
             pane.startAt(path)
         target.navigate(path)
     }
+    // As go(), for a folder nobody has checked is still there.
+    function visit(path) {
+        cancelPending(target)
+        if (pane)
+            pane.startAt(path)
+        target.visit(path)
+    }
     function finish() {
         if (pane)
             pane.focusView()
@@ -127,12 +134,14 @@ Rectangle {
     function focusSidebar() {
         // Start on the row for where we are (a plugin's item for anywhere
         // in what it opens), or the top.
-        let at = 0
-        for (let i = 0; i < rows.length; ++i)
+        // A folder that's also open elsewhere is found in its own place, not
+        // again at the foot.
+        let at = -1
+        for (let i = 0; i < rows.length && (i < openAt || at < 0); ++i)
             if (rows[i].remote ? rows[i].path === activeServer
                 : rows[i].root !== undefined ? inside(rows[i].root) : !!rows[i].path && rows[i].path === activePath)
                 at = i
-        cursor = at
+        cursor = Math.max(0, at)
         forceActiveFocus()
     }
     function activate(i) {
@@ -141,6 +150,11 @@ Rectangle {
             return
         if (row.choice) {
             showOpenFoldersMenu(openChoiceRow)
+            return
+        }
+        if (i >= openAt) {
+            visit(row.path)
+            finish()
             return
         }
         // A plugin's item and a pinned server are opened, which may connect
@@ -853,7 +867,7 @@ Rectangle {
                     detailElide: Text.ElideLeft
                     glyph: modelData.icon
                     active: sidebar.target.path === modelData.path
-                    onClicked: sidebar.go(modelData.path)
+                    onClicked: sidebar.visit(modelData.path)
                     TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: (point) => sidebar.showOpenFoldersMenu(null, point.scenePosition)

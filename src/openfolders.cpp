@@ -6,6 +6,7 @@
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -18,9 +19,15 @@
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QtConcurrent>
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 #include <utility>
 
@@ -52,6 +59,9 @@ bool OpenFoldersService::registerOn(Windows *windows, QDBusConnection bus) {
 
 QStringList OpenFoldersService::Folders(QStringList &names, QList<qlonglong> &used) {
     QStringList paths;
+    // Turned off, they aren't told either.
+    if (!QSettings().value("openFolders/windows", true).toBool())
+        return paths;
     for (const OpenFolder &folder : m_windows->openFolders()) {
         paths << folder.path;
         names << folder.name;
@@ -102,7 +112,11 @@ void OpenFolders::refresh() {
     // Without a bus there's no asking the others, but the rest is known.
     if (windows && m_bus.isConnected())
         askOthers();
-    if (m_proc.isEmpty() || (!m_sources.contains("terminals") && !m_sources.contains("obsidian")))
+    if (m_proc.isEmpty())
+        return;
+    if (m_sources.contains("obsidian"))
+        askObsidian();
+    if (!m_sources.contains("terminals"))
         return;
     // Off the window's thread: there can be hundreds of processes.
     ++m_waiting;
@@ -112,15 +126,51 @@ void OpenFolders::refresh() {
         m_found << terminals->result();
         arrived();
     });
-    const QString obsidian = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/obsidian";
-    terminals->setFuture(QtConcurrent::run([proc = m_proc, home = QDir::homePath(), obsidian, sources = m_sources] {
-        QList<OpenFolder> found;
-        if (sources.contains("terminals"))
-            found << OpenFolders::terminals(home, proc);
-        if (sources.contains("obsidian"))
-            found << OpenFolders::notes(obsidian, proc);
-        return found;
+    terminals->setFuture(QtConcurrent::run([proc = m_proc, home = QDir::homePath()] {
+        return OpenFolders::terminals(home, proc);
     }));
+}
+
+namespace {
+OpenFolders::NotesReader &notesInstead() {
+    static OpenFolders::NotesReader reader;
+    return reader;
+}
+} // namespace
+
+void OpenFolders::setNotesReader(NotesReader reader) {
+    notesInstead() = std::move(reader);
+}
+
+void OpenFolders::askObsidian() {
+    // A vault can be on a server that's gone, and there's no calling off a
+    // read of it. So it isn't one of the pool's threads, which other work and
+    // quitting wait for, and while one is held up no other is started.
+    static const auto reading = std::make_shared<std::atomic<bool>>(false);
+    if (reading->exchange(true))
+        return;
+    ++m_waiting;
+    const QString config = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/obsidian";
+    auto answer = std::make_shared<std::promise<QList<OpenFolder>>>();
+    std::shared_future<QList<OpenFolder>> found = answer->get_future().share();
+    std::thread([answer, held = reading, config, proc = m_proc, reader = notesInstead()] {
+        QList<OpenFolder> notes = reader ? reader() : OpenFolders::notes(config, proc);
+        *held = false;
+        answer->set_value(std::move(notes));
+    }).detach();
+    auto *timer = new QTimer(this);
+    const QDeadlineTimer until(patience);
+    connect(timer, &QTimer::timeout, this, [this, timer, found, until] {
+        const bool answered = found.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+        if (!answered && !until.hasExpired())
+            return;
+        timer->stop();
+        timer->deleteLater();
+        if (answered)
+            m_found << found.get();
+        arrived();
+    });
+    timer->start(10);
 }
 
 void OpenFolders::askOthers() {
@@ -149,6 +199,7 @@ static QString pointsTo(const QString &link) {
 
 QList<OpenFolder> OpenFolders::terminals(const QString &home, const QString &proc, const QString &pts) {
     QList<OpenFolder> found;
+    const QString here = pointsTo(proc + "/self/ns/mnt");
     const QStringList processes = QDir(proc).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString &pid : processes) {
         if (!pid.at(0).isDigit())
@@ -169,9 +220,14 @@ QList<OpenFolder> OpenFolders::terminals(const QString &home, const QString &pro
         if (session != pid.toLatin1() || major < 136 || major > 143)
             continue;
         // Someone else's say nothing. A folder deleted since says so in its name.
-        QString path = pointsTo(proc + '/' + QString::fromLatin1(foreground) + "/cwd");
+        // Nor does a container's, whose folders aren't the ones here.
+        const auto folderOf = [&](const QString &process) {
+            const QString space = pointsTo(proc + '/' + process + "/ns/mnt");
+            return space.isEmpty() || here.isEmpty() || space == here ? pointsTo(proc + '/' + process + "/cwd") : QString();
+        };
+        QString path = folderOf(QString::fromLatin1(foreground));
         if (path.isEmpty())
-            path = pointsTo(proc + '/' + pid + "/cwd");
+            path = folderOf(pid);
         if (!path.startsWith('/') || path == "/" || path == home || path.endsWith(" (deleted)"))
             continue;
         struct stat device;
@@ -185,8 +241,13 @@ QList<OpenFolder> OpenFolders::terminals(const QString &home, const QString &pro
 }
 
 static QJsonObject readObject(const QString &path) {
+    // A vault can come from anyone: nothing but a file, nor one without end.
+    static constexpr qint64 most = 8 * 1024 * 1024;
     QFile file(path);
-    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+    if (!QFileInfo(path).isFile() || !file.open(QIODevice::ReadOnly))
+        return {};
+    const QByteArray read = file.read(most + 1);
+    return read.size() > most ? QJsonObject() : QJsonDocument::fromJson(read).object();
 }
 
 // The files in the tabs under `item` of a vault's layout, by the tab's id.

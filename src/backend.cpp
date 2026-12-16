@@ -403,6 +403,20 @@ void Backend::navigate(const QString &path, bool selectFirst) {
     go(path, true, selectFirst ? Arrival::First : Arrival::Unselected);
 }
 
+void Backend::visit(const QString &path) {
+    const QString mount = Mounter::mountOf(path);
+    if (mount.isEmpty() || m_mounter.busy()) {
+        navigate(path);
+        return;
+    }
+    if (m_arriving == path)
+        return;
+    if (!std::exchange(m_arriving, {}).isEmpty())
+        setBusy({});
+    m_mountName = mountName(mount);
+    lookOnTheWay(path, path, [this, path](int) { navigate(path); });
+}
+
 bool Backend::go(const QString &path, bool record, Arrival arrival, const QString &selection) {
     // Going anywhere gives up on a mount's folder that's still waited for.
     if (!std::exchange(m_arriving, {}).isEmpty())
