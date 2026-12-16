@@ -10,17 +10,17 @@ Three things this fork adds to Files decide something each time they're used: wh
 
 ```mermaid
 flowchart TD
-    A["A window or a dialog opens,<br>or is come back to"] --> B["Read in folio.conf<br>what to list"]
-    B --> C["Files windows:<br>this process's, and the<br>others' over D-Bus"]
-    B --> D["Terminals:<br>from /proc"]
-    B --> E["Obsidian, if it runs:<br>the files in its tabs"]
-    C --> F["Put together, last used first,<br>each folder once, 12 at most"]
+    A["A window or a dialog opens, or is come back to"] --> B["Read in folio.conf what to list"]
+    B --> C["Files windows: this process's, and the others' over D-Bus"]
+    B --> D["Terminals: from /proc"]
+    B --> E["Obsidian, if it runs: the files in its tabs"]
+    C --> F["Put together, last used first, each folder once, 12 at most"]
     D --> F
     E --> F
     F --> G{"Anything to list?"}
-    G -->|Yes| H["Open Folders,<br>at the foot of the sidebar"]
-    G -->|No| I{"Something<br>turned off?"}
-    I -->|Yes| J["A row to choose<br>what to list"]
+    G -->|Yes| H["Open Folders, at the foot of the sidebar"]
+    G -->|No| I{"Something turned off?"}
+    I -->|Yes| J["A row to choose what to list"]
     I -->|No| K["No section"]
 ```
 
@@ -34,15 +34,15 @@ Code: [`openfolders.cpp`](../src/openfolders.cpp), [`windows.cpp`](../src/window
 
 ```mermaid
 flowchart TD
-    A["folio PATH, xdg-open,<br>or Show in folder"] --> B{"Hyprland running,<br>and reuseWindow on?"}
+    A["folio PATH, xdg-open, or Show in folder"] --> B{"Hyprland running, and reuseWindow on?"}
     B -->|No| N["A new window"]
-    B -->|Yes| C{"A Files window on<br>the workspace in front?"}
+    B -->|Yes| C{"A Files window on the workspace in front?"}
     C -->|No| N
-    C -->|Yes| D["The one used last<br>is given the keyboard"]
-    D --> E["Its process is asked<br>to show the folder"]
-    E --> F{"A dialog up in it,<br>or no answer<br>within a second?"}
+    C -->|Yes| D["The one used last is given the keyboard"]
+    D --> E["Its process is asked to show the folder"]
+    E --> F{"A dialog up in it, or no answer within a second?"}
     F -->|Yes| N
-    F -->|No| H["It goes to the folder.<br>Back returns"]
+    F -->|No| H["It goes to the folder. Back returns"]
 ```
 
 Wayland doesn't let a process tell which of its windows Hyprland means. So Hyprland gives that window the keyboard, and the folder is shown in the window that has just got it.
