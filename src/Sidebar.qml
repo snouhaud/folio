@@ -83,9 +83,10 @@ Rectangle {
     // Each plugin section's rows, then the row for its view.
     function sectionRows(section) { return section.view ? section.rows.concat([section.view]) : section.rows }
     readonly property var pluginRows: plugins.sections.reduce((all, section) => all.concat(sectionRows(section)), [])
-    // In a file chooser, the folders open in other windows come last, so
-    // they arrive without moving any row there already.
-    readonly property var openFolders: typeof chooser !== "undefined" && chooser && chooser.openFolders ? chooser.openFolders : null
+    // The folders open in other windows and in terminals come last, so they
+    // arrive without moving any row there already.
+    readonly property var openFolders: typeof chooser !== "undefined" && chooser ? chooser.openFolders ?? null
+                                     : typeof openElsewhere !== "undefined" ? openElsewhere : null
     readonly property var openRows: openFolders ? openFolders.folders : []
     readonly property var rows: [].concat(places.places, places.pinned, places.views, places.devices, pluginRows, openRows)
     readonly property int pinnedAt: places.places.length
@@ -741,8 +742,8 @@ Rectangle {
                 }
             }
 
-            // The folders open in other windows, in a file chooser: what's
-            // being opened or saved is often in one of them.
+            // The folders open in other windows and in terminals: what's
+            // being worked on, opened or saved is often in one of them.
             SectionLabel { text: qsTr("Open Folders"); visible: sidebar.openRows.length > 0 }
             Repeater {
                 model: sidebar.openRows
