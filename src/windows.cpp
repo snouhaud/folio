@@ -1,6 +1,7 @@
 #include "windows.h"
 
 #include <QDateTime>
+#include <QDeadlineTimer>
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -9,7 +10,6 @@
 #include <QQuickWindow>
 #include <QTimer>
 #include <QUrl>
-#include <algorithm>
 #include <utility>
 
 #include "backend.h"
@@ -112,8 +112,12 @@ Backend *Windows::open(const QString &folder, const QString &select, QObject *ch
     m_windows.prepend({main, {}, QDateTime::currentMSecsSinceEpoch()});
     // Used until it's left, as well as from when it's gone to.
     connect(window, &QWindow::activeChanged, this, [this, window] {
-        if (Window *w = find(window))
-            w->used = QDateTime::currentMSecsSinceEpoch();
+        Window *w = find(window);
+        if (!w)
+            return;
+        w->used = QDateTime::currentMSecsSinceEpoch();
+        if (window->isActive())
+            w->focused = now();
     });
     connect(window, &QQuickWindow::closing, this, [this, window] { close(window); });
 
@@ -127,19 +131,26 @@ Backend *Windows::open(const QString &folder, const QString &select, QObject *ch
     return main.backend;
 }
 
-Windows::Window *Windows::here() {
+qint64 Windows::now() {
+    return QDeadlineTimer::current().deadline();
+}
+
+Windows::Window *Windows::here(qint64 focus) {
     if (m_windows.size() == 1)
         return &m_windows.first();
     for (Window &w : m_windows)
-        if (auto *window = qobject_cast<QWindow *>(w.main.item); window && window->isActive())
+        if (auto *window = qobject_cast<QWindow *>(w.main.item); window && window->isActive() && w.focused >= focus)
             return &w;
     return nullptr;
 }
 
 bool Windows::show(const Window &window, const QString &folder, const QString &select) {
     auto *pane = window.main.item ? window.main.item->property("activePane").value<QObject *>() : nullptr;
-    auto *backend = pane ? pane->property("paneBackend").value<Backend *>() : nullptr;
-    if (!backend || backend->choosing() || pane->property("modalOpen").toBool())
+    // A dialog covers its own pane, and either can have one.
+    if (!pane || window.main.item->property("modalOpen").toBool())
+        return false;
+    auto *backend = pane->property("paneBackend").value<Backend *>();
+    if (!backend || backend->choosing())
         return false;
     if (select.isEmpty()) {
         backend->showFolder(folder);
@@ -151,33 +162,30 @@ bool Windows::show(const Window &window, const QString &folder, const QString &s
     return true;
 }
 
-void Windows::showHere(const QString &folder, const QString &select, std::function<void(bool)> done) {
-    if (m_windows.isEmpty()) {
+void Windows::showHere(const QString &folder, const QString &select, Asked asked, std::function<void(bool)> done) {
+    if (m_windows.isEmpty() || now() > asked.until) {
         done(false);
         return;
     }
-    if (const Window *w = here()) {
+    if (const Window *w = here(asked.focus)) {
         done(show(*w, folder, select));
         return;
     }
     auto *wait = new QTimer(this);
     wait->setSingleShot(true);
-    const auto arrived = [this, wait, folder, select, done = std::move(done)](bool late) {
-        const Window *w = here();
-        if (!w && late && !m_windows.isEmpty())
-            w = &*std::max_element(m_windows.cbegin(), m_windows.cend(),
-                                   [](const Window &a, const Window &b) { return a.used < b.used; });
+    const auto arrived = [this, wait, folder, select, asked, done = std::move(done)](bool late) {
+        const Window *w = here(asked.focus);
         if (!w && !late)
             return;
         wait->disconnect();
         qGuiApp->disconnect(wait);
         wait->deleteLater();
-        done(w && show(*w, folder, select));
+        done(w && now() <= asked.until && show(*w, folder, select));
     };
     connect(wait, &QTimer::timeout, this, [arrived] { arrived(true); });
     // Once the window knows too.
     connect(qGuiApp, &QGuiApplication::focusWindowChanged, wait, [arrived] { arrived(false); }, Qt::QueuedConnection);
-    wait->start(patience);
+    wait->start(int(qBound(qint64(0), asked.until - now(), qint64(patience))));
 }
 
 Backend *Windows::latest() const {

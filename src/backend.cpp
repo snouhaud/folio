@@ -184,9 +184,9 @@ QString Backend::title() const {
         const QString host = shareHost(p);
         return host.isEmpty() ? mountName(p) : Network::shareName(host, Mounter::shareOf(p));
     }
-    if (driveRoot(p) == p)
-        return driveName(p);
-    return QFileInfo(p).fileName();
+    // A drive by its name, as listed: nothing is asked of the disk, which
+    // may not be answering, as other windows ask for this too.
+    return driveName(p);
 }
 
 QVariantList Backend::crumbs() const {

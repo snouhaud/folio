@@ -12,8 +12,47 @@
 #include <QLocalSocket>
 #include <QSettings>
 
-#include "openfolders.h"
 #include "windows.h"
+
+static const QString servicePrefix = QStringLiteral("org.omarchy.folio.Windows.p");
+static const QString objectPath = QStringLiteral("/org/omarchy/folio/Windows");
+static const QString interfaceName = QStringLiteral("org.omarchy.folio.Windows");
+
+WorkspaceService::WorkspaceService(Windows *windows, const QDBusConnection &bus, QObject *parent)
+    : QDBusAbstractAdaptor(parent), m_windows(windows), m_bus(bus) {}
+
+bool WorkspaceService::registerOn(Windows *windows, QDBusConnection bus) {
+    if (!bus.isConnected())
+        return false;
+    auto *object = new QObject(windows);
+    new WorkspaceService(windows, bus, object);
+    if (bus.registerObject(objectPath, object)
+        && bus.registerService(servicePrefix + QString::number(QCoreApplication::applicationPid())))
+        return true;
+    delete object;
+    return false;
+}
+
+QDBusMessage WorkspaceService::showMessage(qint64 pid, const QString &folder, const QString &select,
+                                           Windows::Asked asked) {
+    QDBusMessage message = QDBusMessage::createMethodCall(servicePrefix + QString::number(pid), objectPath,
+                                                          interfaceName, QStringLiteral("Show"));
+    message << folder << select << qlonglong(asked.focus) << qlonglong(asked.until);
+    return message;
+}
+
+bool WorkspaceService::Show(const QString &folder, const QString &select, qlonglong focus, qlonglong until,
+                            const QDBusMessage &message) {
+    // Answered once the window is known, which can take the keyboard
+    // arriving there.
+    message.setDelayedReply(true);
+    if (!folder.startsWith('/')) {
+        m_bus.send(message.createReply(false));
+        return false;
+    }
+    m_windows->showHere(folder, select, {focus, until}, [bus = m_bus, message](bool shown) { bus.send(message.createReply(shown)); });
+    return false;
+}
 
 Workspace::Workspace(const QString &socket, const QDBusConnection &bus) : m_socket(socket), m_bus(bus) {}
 
@@ -84,16 +123,24 @@ void Workspace::show(Windows *windows, const QString &folder, const QString &sel
     // it's given the keyboard, as it should have anyway, and its Folio shows
     // the folder in the window that has it. Hyprland takes this in Lua, or
     // the older way when its config isn't.
+    // A window that had the keyboard before this isn't it, though word that
+    // it's lost it may still be on its way.
+    Windows::Asked asked;
+    if (!window.focused)
+        asked.focus = Windows::now();
     if (!window.focused
         && ask("dispatch hl.dsp.focus({ window = \"address:" + window.address.toLatin1() + "\" })").trimmed() != "ok")
         ask("dispatch focuswindow address:" + window.address.toLatin1());
 
     if (windows && window.pid == QCoreApplication::applicationPid()) {
-        windows->showHere(folder, select, std::move(done));
+        windows->showHere(folder, select, asked, std::move(done));
         return;
     }
+    // Held up for longer than it's waited for, it mustn't go there once it's
+    // back: a window has been opened instead. With time for its answer.
+    asked.until = Windows::now() + folioPatience - 100;
     auto *watcher = new QDBusPendingCallWatcher(
-        m_bus.asyncCall(OpenFoldersService::showMessage(window.pid, folder, select), folioPatience), qApp);
+        m_bus.asyncCall(WorkspaceService::showMessage(window.pid, folder, select, asked), folioPatience), qApp);
     QObject::connect(watcher, &QDBusPendingCallWatcher::finished, qApp, [watcher, done = std::move(done)] {
         watcher->deleteLater();
         const QDBusPendingReply<bool> reply = *watcher;

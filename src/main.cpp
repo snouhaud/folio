@@ -407,6 +407,7 @@ int main(int argc, char *argv[]) {
         if (!FileManager1::registerOn(windows))
             return 1;
         OpenFoldersService::registerOn(windows);
+        WorkspaceService::registerOn(windows);
         // Quit if activation never opens a window, without interrupting any
         // running FileOps jobs that hold their own QEventLoopLocker.
         QTimer::singleShot(30000, &app, [] { QEventLoopLocker idle; });
@@ -417,6 +418,7 @@ int main(int argc, char *argv[]) {
         return 1;
     FileManager1::registerOn(windows);
     OpenFoldersService::registerOn(windows);
+    WorkspaceService::registerOn(windows);
 
     return app.exec();
 }

@@ -20,7 +20,7 @@ Files (`folio`) is Omarchy's file manager. It's one quiet window that follows yo
 - **Other machines** open by address: type `smb://nas` or `sftp://me@studio/srv` with Ctrl+L, or pick one from Network, which lists the SMB servers (a NAS, a Mac, a Samba box) announcing themselves on your local network. A server opens on the folders it shares, listed like any folder's, each mounted as you go into it. Pin a server, a share, or a folder on one, and it stays in the sidebar by its address, mounted or not: dimmed until it's mounted, and then, with the pointer or the keyboard on it, its icon is the button that unmounts it.
 - **Right-click** (or Alt+Enter) to open with another app, rename, duplicate, compress, share by Dropbox link, Taildrop or LocalSend, and delete. Copy and paste work with other apps, and nothing is ever overwritten.
 - **Split** the window in two with Ctrl+Alt+N to move things between folders.
-- **Stays put**: a folder another app opens, or "Show in folder", goes to the Files window already on the workspace, with Back to return; without one there, a window opens on it. With `reuseWindow=false` at the top of `~/.config/folio/folio.conf`, under `[General]`, a window always opens.
+- **Stays put**: a folder another app opens, or "Show in folder", goes to the Files window already on the workspace, with Back to return; without one there, a window opens on it. With `reuseWindow=false` under `[General]` in `~/.config/folio/folio.conf`, a window always opens.
 - **Plugins** add sidebar sections, Share entries and views; Tailscale, Dropbox and LocalSend are plugins too. [docs/plugins.md](docs/plugins.md) shows how to write one.
 
 | Columns | Preview |

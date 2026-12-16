@@ -859,117 +859,6 @@ private slots:
         QVERIFY(OpenFolders::notes(config.path(), proc.path()).isEmpty());
     }
 
-    void windowsListTheFoldersOpenElsewhere()
-    {
-        const QString daemon = QStandardPaths::findExecutable("dbus-daemon");
-        if (daemon.isEmpty())
-            QSKIP("dbus-daemon isn't installed");
-        QTemporaryDir home, plugins, socket, proc;
-        write(socket.filePath("bus.conf"),
-              "<busconfig><type>session</type><listen>unix:dir=" + QFile::encodeName(socket.path()) + "</listen>"
-              "<policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/>"
-              "<allow own=\"*\"/></policy></busconfig>");
-        QProcess process;
-        process.start(daemon, {"--nofork", "--print-address", "--config-file=" + socket.filePath("bus.conf")});
-        QVERIFY(process.waitForReadyRead());
-        const QString address = QString::fromUtf8(process.readLine()).trimmed();
-        const auto stop = qScopeGuard([&] {
-            QDBusConnection::disconnectFromBus("listing");
-            process.kill();
-            process.waitForFinished();
-        });
-        for (const char *name : {"first", "second", "split", "shell"})
-            QVERIFY(QDir(home.path()).mkpath(name));
-        // A terminal, its shell in a folder.
-        QVERIFY(QDir(proc.path()).mkpath("77"));
-        write(proc.filePath("77/stat"), "77 (bash) S 1 77 77 34817 77 0");
-        QVERIFY(QFile::link(home.filePath("shell"), proc.filePath("77/cwd")));
-
-        Theme theme(home.filePath("theme"));
-        Places places(home.path());
-        Plugins plugged("en", {plugins.path()}, home.filePath("folio.conf"));
-        Thumbnails thumbnails(plugins.filePath("cache"), {home.filePath("none")});
-        QQmlEngine engine;
-        engine.addImageProvider("thumb", new ThumbnailProvider(&thumbnails));
-        engine.addImageProvider("plugin-icon", new PluginIconProvider);
-        write(home.filePath("language"), "en\n");
-        Translator translator(home.filePath("language"));
-        engine.rootContext()->setContextProperty("translator", &translator);
-        engine.rootContext()->setContextProperty("theme", &theme);
-        engine.rootContext()->setContextProperty("places", &places);
-        engine.rootContext()->setContextProperty("plugins", &plugged);
-        Windows windows(&engine, &plugged, &places);
-        QDBusConnection bus = QDBusConnection::connectToBus(address, "listing");
-        QVERIFY(bus.isConnected());
-        QVERIFY(OpenFoldersService::registerOn(&windows, bus));
-        windows.listOpenFolders(bus, proc.path());
-
-        const auto windowOf = [](Backend *backend) -> QQuickWindow * {
-            for (QWindow *each : QGuiApplication::topLevelWindows())
-                if (qmlContext(each) && qmlContext(each)->contextProperty("backend").value<Backend *>() == backend)
-                    return qobject_cast<QQuickWindow *>(each);
-            return nullptr;
-        };
-        const auto listed = [&](Backend *backend) {
-            QStringList names;
-            auto *folders = qmlContext(windowOf(backend))->contextProperty("openElsewhere").value<OpenFolders *>();
-            for (const QVariant &folder : folders->folders())
-                names << folder.toMap().value("name").toString();
-            names.sort();
-            return names;
-        };
-        // Alone, with a terminal: not the window's own folder.
-        Backend *first = windows.open(home.filePath("first"));
-        QVERIFY(first);
-        QTRY_COMPARE(listed(first), QStringList{"shell"});
-        QVERIFY(windows.openSplit(windowOf(first), home.filePath("split")));
-
-        // Another sees both panes of the first, and is seen on coming back.
-        Backend *second = windows.open(home.filePath("second"));
-        QVERIFY(second);
-        QTRY_COMPARE(listed(second), QStringList({"first", "shell", "split"}));
-        QVERIFY(QTest::qWaitForWindowFocused(windowOf(second)));
-        windowOf(first)->requestActivate();
-        QTRY_COMPARE(listed(first), QStringList({"second", "shell"}));
-
-        // And the rows are there, after the rest.
-        QQuickItem *sidebar = nullptr;
-        const std::function<void(QQuickItem *)> find = [&](QQuickItem *item) {
-            if (!sidebar && item->property("pinnedAt").isValid())
-                sidebar = item;
-            for (QQuickItem *child : item->childItems())
-                find(child);
-        };
-        find(windowOf(first)->contentItem());
-        QVERIFY(sidebar);
-        const int at = sidebar->property("openAt").toInt();
-        QCOMPARE(sidebar->property("rows").toList().size(), at + 2);
-
-        // Each source can be turned off, for every window, and back on from
-        // the label, which stays for that.
-        const auto forget = qScopeGuard([] { QSettings().remove("openFolders"); });
-        auto *label = sidebar->findChild<QQuickItem *>("openFoldersLabel");
-        QVERIFY(label);
-        auto *mine = qmlContext(windowOf(first))->contextProperty("openElsewhere").value<OpenFolders *>();
-        auto *theirs = qmlContext(windowOf(second))->contextProperty("openElsewhere").value<OpenFolders *>();
-        mine->offer("terminals", false);
-        QTRY_COMPARE(listed(first), QStringList{"second"});
-        mine->offer("windows", false);
-        QTRY_COMPARE(listed(first), QStringList());
-        QVERIFY(label->isVisible());
-        theirs->refresh();
-        QTRY_COMPARE(listed(second), QStringList());
-        QCOMPARE(theirs->sources(), QStringList{"obsidian"});
-        QVERIFY(QMetaObject::invokeMethod(sidebar, "showOpenFoldersMenu", Q_ARG(QVariant, QVariant::fromValue(label)), Q_ARG(QVariant, QVariant())));
-        QTest::keyClick(windowOf(first), Qt::Key_Return);
-        QTRY_COMPARE(listed(first), QStringList{"second"});
-        mine->offer("terminals", true);
-        QTRY_COMPARE(listed(first), QStringList({"second", "shell"}));
-        const QString path = sidebar->property("rows").toList().at(at).toMap().value("path").toString();
-        QVERIFY(QMetaObject::invokeMethod(sidebar, "activate", Q_ARG(QVariant, at)));
-        QCOMPARE(first->path(), path);
-    }
-
     void findsTheFolioOnTheWorkspaceInFront()
     {
         const auto monitors = [](const QByteArray &special) {
@@ -1110,7 +999,7 @@ private slots:
         { const QMutexLocker lock(&mutex); name = "1"; recent = 1; }
         QDBusConnection here = QDBusConnection::connectToBus(address, "here");
         QVERIFY(here.isConnected());
-        QVERIFY(OpenFoldersService::registerOn(&windows, here));
+        QVERIFY(WorkspaceService::registerOn(&windows, here));
         const Workspace asking(socket.filePath("hypr"), QDBusConnection::connectToBus(address, "asking"));
         int went = -1;
         const auto done = [&went](bool shown) { went = shown; };
@@ -1128,6 +1017,36 @@ private slots:
         { const QMutexLocker lock(&mutex);
           QCOMPARE(dispatched, QList<QByteArray>{"dispatch hl.dsp.focus({ window = \"address:0xabc\" })"}); }
 
+        // Asked after the keyboard was sent elsewhere, the window that had it
+        // isn't taken for the one it's going to, though it's still marked so.
+        went = -1;
+        windows.showHere(home.filePath("second"), {}, {Windows::now() + 1}, done);
+        QCOMPARE(went, -1);
+        QTRY_COMPARE(went, 0);
+        QCOMPARE(first->path(), home.filePath("asked"));
+        // Nor does it go anywhere once it's been given up on.
+        went = -1;
+        windows.showHere(home.filePath("second"), {}, {0, Windows::now() - 1}, done);
+        QCOMPARE(went, 0);
+        QCOMPARE(first->path(), home.filePath("asked"));
+        // A dialog in the pane that isn't the active one counts too.
+        QQuickWindow *window = windowOf(first);
+        auto *left = window->property("activePane").value<QQuickItem *>();
+        QVERIFY(QMetaObject::invokeMethod(window, "openSplit"));
+        auto *right = window->property("rightPane").value<QQuickItem *>();
+        QVERIFY(right);
+        QVERIFY(QMetaObject::invokeMethod(left, "openNewFolder", Q_ARG(QVariant, home.path())));
+        QTRY_VERIFY(left->property("modalOpen").toBool());
+        window->setProperty("activePane", QVariant::fromValue(right));
+        QVERIFY(!right->property("modalOpen").toBool());
+        went = -1;
+        windows.showHere(home.filePath("second"), {}, {}, done);
+        QCOMPARE(went, 0);
+        QCOMPARE(right->property("paneBackend").value<Backend *>()->path(), home.filePath("asked"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!left->property("modalOpen").toBool());
+        QVERIFY(QMetaObject::invokeMethod(window, "closeSplit"));
+
         // With the shortcuts (or a dialog) up, it isn't taken elsewhere.
         windowOf(first)->setProperty("helpVisible", true);
         went = -1;
@@ -1138,12 +1057,143 @@ private slots:
 
         // A Folio that isn't on the bus, or no Hyprland: a window of its own.
         went = -1;
-        here.unregisterService("org.omarchy.folio.OpenFolders.p" + QString::number(QCoreApplication::applicationPid()));
+        here.unregisterService("org.omarchy.folio.Windows.p" + QString::number(QCoreApplication::applicationPid()));
         asking.show(nullptr, home.filePath("second"), {}, done);
         QTRY_COMPARE(went, 0);
         went = -1;
         Workspace(socket.filePath("nothing")).show(&windows, home.filePath("second"), {}, done);
         QCOMPARE(went, 0);
+    }
+
+    void windowsListTheFoldersOpenElsewhere()
+    {
+        const QString daemon = QStandardPaths::findExecutable("dbus-daemon");
+        if (daemon.isEmpty())
+            QSKIP("dbus-daemon isn't installed");
+        QTemporaryDir home, plugins, socket, proc;
+        write(socket.filePath("bus.conf"),
+              "<busconfig><type>session</type><listen>unix:dir=" + QFile::encodeName(socket.path()) + "</listen>"
+              "<policy context=\"default\"><allow send_destination=\"*\" eavesdrop=\"true\"/><allow eavesdrop=\"true\"/>"
+              "<allow own=\"*\"/></policy></busconfig>");
+        QProcess process;
+        process.start(daemon, {"--nofork", "--print-address", "--config-file=" + socket.filePath("bus.conf")});
+        QVERIFY(process.waitForReadyRead());
+        const QString address = QString::fromUtf8(process.readLine()).trimmed();
+        const auto stop = qScopeGuard([&] {
+            QDBusConnection::disconnectFromBus("listing");
+            process.kill();
+            process.waitForFinished();
+        });
+        for (const char *name : {"first", "second", "split", "shell"})
+            QVERIFY(QDir(home.path()).mkpath(name));
+        // A terminal, its shell in a folder.
+        QVERIFY(QDir(proc.path()).mkpath("77"));
+        write(proc.filePath("77/stat"), "77 (bash) S 1 77 77 34817 77 0");
+        QVERIFY(QFile::link(home.filePath("shell"), proc.filePath("77/cwd")));
+
+        Theme theme(home.filePath("theme"));
+        Places places(home.path());
+        Plugins plugged("en", {plugins.path()}, home.filePath("folio.conf"));
+        Thumbnails thumbnails(plugins.filePath("cache"), {home.filePath("none")});
+        QQmlEngine engine;
+        engine.addImageProvider("thumb", new ThumbnailProvider(&thumbnails));
+        engine.addImageProvider("plugin-icon", new PluginIconProvider);
+        write(home.filePath("language"), "en\n");
+        Translator translator(home.filePath("language"));
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("places", &places);
+        engine.rootContext()->setContextProperty("plugins", &plugged);
+        Windows windows(&engine, &plugged, &places);
+        QDBusConnection bus = QDBusConnection::connectToBus(address, "listing");
+        QVERIFY(bus.isConnected());
+        QVERIFY(OpenFoldersService::registerOn(&windows, bus));
+        windows.listOpenFolders(bus, proc.path());
+
+        const auto windowOf = [](Backend *backend) -> QQuickWindow * {
+            for (QWindow *each : QGuiApplication::topLevelWindows())
+                if (qmlContext(each) && qmlContext(each)->contextProperty("backend").value<Backend *>() == backend)
+                    return qobject_cast<QQuickWindow *>(each);
+            return nullptr;
+        };
+        const auto listed = [&](Backend *backend) {
+            QStringList names;
+            auto *folders = qmlContext(windowOf(backend))->contextProperty("openElsewhere").value<OpenFolders *>();
+            for (const QVariant &folder : folders->folders())
+                names << folder.toMap().value("name").toString();
+            names.sort();
+            return names;
+        };
+        // Alone, with a terminal: not the window's own folder.
+        Backend *first = windows.open(home.filePath("first"));
+        QVERIFY(first);
+        QTRY_COMPARE(listed(first), QStringList{"shell"});
+        QVERIFY(windows.openSplit(windowOf(first), home.filePath("split")));
+
+        // Another sees both panes of the first, and is seen on coming back.
+        Backend *second = windows.open(home.filePath("second"));
+        QVERIFY(second);
+        QTRY_COMPARE(listed(second), QStringList({"first", "shell", "split"}));
+        QVERIFY(QTest::qWaitForWindowFocused(windowOf(second)));
+        windowOf(first)->requestActivate();
+        QTRY_COMPARE(listed(first), QStringList({"second", "shell"}));
+
+        // And the rows are there, after the rest.
+        QQuickItem *sidebar = nullptr;
+        const std::function<void(QQuickItem *)> find = [&](QQuickItem *item) {
+            if (!sidebar && item->property("pinnedAt").isValid())
+                sidebar = item;
+            for (QQuickItem *child : item->childItems())
+                find(child);
+        };
+        find(windowOf(first)->contentItem());
+        QVERIFY(sidebar);
+        const int at = sidebar->property("openAt").toInt();
+        QCOMPARE(sidebar->property("rows").toList().size(), at + 2);
+
+        // Each source can be turned off, for every window, and back on from
+        // the label, which stays for that.
+        const auto forget = qScopeGuard([] { QSettings().remove("openFolders"); });
+        auto *label = sidebar->findChild<QQuickItem *>("openFoldersLabel");
+        QVERIFY(label);
+        auto *mine = qmlContext(windowOf(first))->contextProperty("openElsewhere").value<OpenFolders *>();
+        auto *theirs = qmlContext(windowOf(second))->contextProperty("openElsewhere").value<OpenFolders *>();
+        mine->offer("terminals", false);
+        QTRY_COMPARE(listed(first), QStringList{"second"});
+        mine->offer("windows", false);
+        QTRY_COMPARE(listed(first), QStringList());
+        QVERIFY(label->isVisible());
+        QVERIFY(sidebar->findChild<QQuickItem *>("openFoldersChoice")->isVisible());
+        theirs->refresh();
+        QTRY_COMPARE(listed(second), QStringList());
+        QCOMPARE(theirs->sources(), QStringList{"obsidian"});
+        // With the keyboard alone: down to the last row, into its menu, and
+        // the first thing there.
+        QVERIFY(QTest::qWaitForWindowFocused(windowOf(first)));
+        QTRY_VERIFY(windowOf(first)->property("settled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "focusSidebar"));
+        QTRY_VERIFY(sidebar->hasActiveFocus());
+        QCOMPARE(sidebar->property("rows").toList().size(), at + 1);
+        for (int i = 0; i <= at; ++i)
+            QTest::keyClick(windowOf(first), Qt::Key_Down);
+        QCOMPARE(sidebar->property("cursor").toInt(), at);
+        QTest::keyClick(windowOf(first), Qt::Key_Return);
+        QTRY_VERIFY(!sidebar->hasActiveFocus());
+        QTest::keyClick(windowOf(first), Qt::Key_Return);
+        QTRY_COMPARE(listed(first), QStringList{"second"});
+        QVERIFY(!sidebar->findChild<QQuickItem *>("openFoldersChoice")->isVisible());
+        mine->offer("terminals", true);
+        QTRY_COMPARE(listed(first), QStringList({"second", "shell"}));
+
+        // Without a bus, what doesn't need one is listed all the same.
+        OpenFolders alone(QDBusConnection("nowhere"));
+        alone.setProc(proc.path());
+        alone.setOthers([&] { return windows.openFolders(first); });
+        alone.refresh();
+        QTRY_COMPARE(alone.folders().size(), 2);
+        const QString path = sidebar->property("rows").toList().at(at).toMap().value("path").toString();
+        QVERIFY(QMetaObject::invokeMethod(sidebar, "activate", Q_ARG(QVariant, at)));
+        QCOMPARE(first->path(), path);
     }
 
     void chooserOffersTheFoldersOpenInOtherWindows()

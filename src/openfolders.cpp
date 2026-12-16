@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
@@ -34,14 +35,14 @@ static QString ownService() {
     return servicePrefix + QString::number(QCoreApplication::applicationPid());
 }
 
-OpenFoldersService::OpenFoldersService(Windows *windows, const QDBusConnection &bus, QObject *parent)
-    : QDBusAbstractAdaptor(parent), m_windows(windows), m_bus(bus) {}
+OpenFoldersService::OpenFoldersService(Windows *windows, QObject *parent)
+    : QDBusAbstractAdaptor(parent), m_windows(windows) {}
 
 bool OpenFoldersService::registerOn(Windows *windows, QDBusConnection bus) {
     if (!bus.isConnected())
         return false;
     auto *object = new QObject(windows);
-    new OpenFoldersService(windows, bus, object);
+    new OpenFoldersService(windows, object);
     if (bus.registerObject(objectPath, object)
         && bus.registerService(ownService()))
         return true;
@@ -57,25 +58,6 @@ QStringList OpenFoldersService::Folders(QStringList &names, QList<qlonglong> &us
         used << folder.used;
     }
     return paths;
-}
-
-QDBusMessage OpenFoldersService::showMessage(qint64 pid, const QString &folder, const QString &select) {
-    QDBusMessage message = QDBusMessage::createMethodCall(servicePrefix + QString::number(pid), objectPath,
-                                                          interfaceName, QStringLiteral("Show"));
-    message << folder << select;
-    return message;
-}
-
-bool OpenFoldersService::Show(const QString &folder, const QString &select, const QDBusMessage &message) {
-    // Answered once the window is known, which can take the keyboard
-    // arriving there.
-    message.setDelayedReply(true);
-    if (!folder.startsWith('/')) {
-        m_bus.send(message.createReply(false));
-        return false;
-    }
-    m_windows->showHere(folder, select, [bus = m_bus, message](bool shown) { bus.send(message.createReply(shown)); });
-    return false;
 }
 
 OpenFolders::OpenFolders(const QDBusConnection &bus, QObject *parent) : QObject(parent), m_bus(bus) {
@@ -108,29 +90,19 @@ void OpenFolders::refresh() {
         m_again = true;
         return;
     }
-    if (!m_bus.isConnected())
-        return;
     readSources();
     m_found.clear();
     // What's asked for is settled now, whatever's picked meanwhile.
     const bool windows = m_sources.contains("windows");
     if (m_others && windows)
         m_found << m_others();
+    // Held until everything's been asked for.
     ++m_waiting;
-    const QDBusMessage list = QDBusMessage::createMethodCall(
-        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
-        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("ListNames"));
-    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(list, patience), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, windows] {
-        watcher->deleteLater();
-        const QDBusPendingReply<QStringList> reply = *watcher;
-        if (windows && !reply.isError())
-            for (const QString &name : reply.value())
-                if (name.startsWith(servicePrefix) && (!m_others || name != ownService()))
-                    ask(name);
-        arrived();
-    });
-    if (m_proc.isEmpty())
+    const auto asked = qScopeGuard([this] { arrived(); });
+    // Without a bus there's no asking the others, but the rest is known.
+    if (windows && m_bus.isConnected())
+        askOthers();
+    if (m_proc.isEmpty() || (!m_sources.contains("terminals") && !m_sources.contains("obsidian")))
         return;
     // Off the window's thread: there can be hundreds of processes.
     ++m_waiting;
@@ -149,6 +121,23 @@ void OpenFolders::refresh() {
             found << OpenFolders::notes(obsidian, proc);
         return found;
     }));
+}
+
+void OpenFolders::askOthers() {
+    ++m_waiting;
+    const QDBusMessage list = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+        QStringLiteral("org.freedesktop.DBus"), QStringLiteral("ListNames"));
+    auto *watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(list, patience), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        const QDBusPendingReply<QStringList> reply = *watcher;
+        if (!reply.isError())
+            for (const QString &name : reply.value())
+                if (name.startsWith(servicePrefix) && (!m_others || name != ownService()))
+                    ask(name);
+        arrived();
+    });
 }
 
 // Where `link` points, without looking at what's there.

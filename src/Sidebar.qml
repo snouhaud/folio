@@ -88,7 +88,10 @@ Rectangle {
     readonly property var openFolders: typeof chooser !== "undefined" && chooser ? chooser.openFolders ?? null
                                      : typeof openElsewhere !== "undefined" ? openElsewhere : null
     readonly property var openRows: openFolders ? openFolders.folders : []
-    readonly property var rows: [].concat(places.places, places.pinned, places.views, places.devices, pluginRows, openRows)
+    // With some of it turned off and nothing to list, a row to turn it back
+    // on from, which the keyboard can reach as the label can't be.
+    readonly property bool openChoice: !!openFolders && openFolders.sources.length < 3 && openRows.length === 0
+    readonly property var rows: [].concat(places.places, places.pinned, places.views, places.devices, pluginRows, openRows, openChoice ? [{ choice: true }] : [])
     readonly property int pinnedAt: places.places.length
     readonly property int viewsAt: pinnedAt + places.pinned.length
     readonly property int devicesAt: viewsAt + places.views.length
@@ -136,6 +139,10 @@ Rectangle {
         const row = rows[i]
         if (!row)
             return
+        if (row.choice) {
+            showOpenFoldersMenu(openChoiceRow)
+            return
+        }
         // A plugin's item and a pinned server are opened, which may connect
         // to them first; the rest are folders to go to.
         if (row.root !== undefined || row.remote)
@@ -193,8 +200,9 @@ Rectangle {
     readonly property var keyedView: activeFocus && cursor >= viewsAt && cursor < devicesAt
                                     ? viewRows.itemAt(cursor - viewsAt)
                                     : null
-    // Looked up then too: these rows change as the list is asked for again.
-    function keyedOpen() { return activeFocus && cursor >= openAt ? openRepeater.itemAt(cursor - openAt) : null }
+    // Looked up as the key arrives: these rows change as the list is asked
+    // for again, and a binding would go on holding the old one.
+    function keyedOpen() { return activeFocus && cursor >= openAt ? openRepeater.itemAt(cursor - openAt) ?? openChoiceRow : null }
     function menuKey(event) {
         return ((event.key === Qt.Key_Return || event.key === Qt.Key_Enter) && (event.modifiers & Qt.AltModifier))
             || event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))
@@ -821,12 +829,11 @@ Rectangle {
 
             // The folders open in other windows and in terminals: what's
             // being worked on, opened or saved is often in one of them.
-            // Right-clicked, it has a menu of where they're from, so it stays
-            // while something there is turned off.
+            // Right-clicked, it has a menu of where they're from.
             SectionLabel {
                 objectName: "openFoldersLabel"
                 text: qsTr("Open Folders")
-                visible: sidebar.openRows.length > 0 || (!!sidebar.openFolders && sidebar.openFolders.sources.length < 3)
+                visible: sidebar.openRows.length > 0 || sidebar.openChoice
                 TapHandler {
                     acceptedButtons: Qt.RightButton
                     onTapped: (point) => sidebar.showOpenFoldersMenu(null, point.scenePosition)
@@ -852,6 +859,16 @@ Rectangle {
                         onTapped: (point) => sidebar.showOpenFoldersMenu(null, point.scenePosition)
                     }
                 }
+            }
+            PlaceRow {
+                id: openChoiceRow
+                objectName: "openFoldersChoice"
+                visible: sidebar.openChoice
+                rowIndex: sidebar.openAt
+                text: qsTr("Choose what to list…")
+                glyph: "folder"
+                dimmed: true
+                onClicked: sidebar.showOpenFoldersMenu(openChoiceRow)
             }
         }
     }
