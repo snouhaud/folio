@@ -821,6 +821,44 @@ private slots:
         QCOMPARE(used.value("/srv/plans", -1), 0);
     }
 
+    void notesOpenInObsidianGiveTheirFolders()
+    {
+        QTemporaryDir config, proc, vault, closed;
+        const auto tab = [](const QString &id, const QString &file) {
+            QJsonObject state;
+            if (!file.isEmpty())
+                state.insert("file", file);
+            return QJsonObject{{"id", id}, {"type", "leaf"}, {"state", QJsonObject{{"type", "markdown"}, {"state", state}}}};
+        };
+        const auto split = [](const QJsonArray &children) { return QJsonObject{{"type", "split"}, {"children", children}}; };
+        for (const QString &path : {vault.path(), closed.path()})
+            QVERIFY(QDir(path).mkpath(".obsidian"));
+        write(vault.filePath(".obsidian/workspace.json"), QJsonDocument(QJsonObject{
+            {"main", split({split({tab("a", "Clients/Été/note.md"), tab("b", "TODO.md"), tab("c", "")}), tab("d", "Work/plan.pdf"),
+                            tab("e", "../outside/x.md")})},
+            {"floating", split({tab("f", "Away/z.md")})},
+            {"right", split({tab("g", "Side/backlinks.md")})},
+            {"active", "d"},
+            {"lastOpenFiles", QJsonArray{"gone.md", "TODO.md", "Clients/Été/note.md"}}}).toJson());
+        write(closed.filePath(".obsidian/workspace.json"), QJsonDocument(QJsonObject{{"main", split({tab("a", "Old/x.md")})}}).toJson());
+        write(config.filePath("obsidian.json"), QJsonDocument(QJsonObject{{"vaults", QJsonObject{
+            {"1", QJsonObject{{"path", vault.path()}, {"open", true}}}, {"2", QJsonObject{{"path", closed.path()}}}}}}).toJson());
+
+        // Not running: what it last had open isn't open.
+        QVERIFY(OpenFolders::notes(config.path(), proc.path()).isEmpty());
+        QVERIFY(QFile::link("my-machine-42", config.filePath("SingletonLock")));
+        QVERIFY(OpenFolders::notes(config.path(), proc.path()).isEmpty());
+
+        QVERIFY(QDir(proc.path()).mkpath("42"));
+        QStringList paths;
+        for (const QVariant &row : OpenFolders::rows(OpenFolders::notes(config.path(), proc.path()), "/home/me"))
+            paths << row.toMap().value("path").toString();
+        QCOMPARE(paths, QStringList({vault.filePath("Work"), vault.path(), vault.filePath("Clients/Été"), vault.filePath("Away")}));
+
+        write(vault.filePath(".obsidian/workspace.json"), "{ half wri");
+        QVERIFY(OpenFolders::notes(config.path(), proc.path()).isEmpty());
+    }
+
     void windowsListTheFoldersOpenElsewhere()
     {
         const QString daemon = QStandardPaths::findExecutable("dbus-daemon");

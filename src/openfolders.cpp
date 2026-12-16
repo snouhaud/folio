@@ -5,17 +5,24 @@
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QSet>
+#include <QStandardPaths>
 #include <QtConcurrent>
 #include <algorithm>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 
+#include "mounter.h"
 #include "windows.h"
 
 static const QString servicePrefix = QStringLiteral("org.omarchy.folio.OpenFolders.p");
@@ -106,8 +113,9 @@ void OpenFolders::refresh() {
         m_found << terminals->result();
         arrived();
     });
-    terminals->setFuture(QtConcurrent::run([proc = m_proc, home = QDir::homePath()] {
-        return OpenFolders::terminals(home, proc);
+    const QString obsidian = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/obsidian";
+    terminals->setFuture(QtConcurrent::run([proc = m_proc, home = QDir::homePath(), obsidian] {
+        return OpenFolders::terminals(home, proc) + OpenFolders::notes(obsidian, proc);
     }));
 }
 
@@ -151,6 +159,58 @@ QList<OpenFolder> OpenFolders::terminals(const QString &home, const QString &pro
         if (::stat(QFile::encodeName(terminal).constData(), &device) == 0)
             used = qint64(device.st_atim.tv_sec) * 1000 + device.st_atim.tv_nsec / 1000000;
         found << OpenFolder{path, {}, used};
+    }
+    return found;
+}
+
+static QJsonObject readObject(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+// The files in the tabs under `item` of a vault's layout, by the tab's id.
+static void tabsIn(const QJsonObject &item, QList<std::pair<QString, QString>> &tabs) {
+    if (item.value("type").toString() == "leaf") {
+        const QString file = item.value("state")["state"]["file"].toString();
+        if (!file.isEmpty())
+            tabs.append({item.value("id").toString(), file});
+    }
+    for (const QJsonValue &child : item.value("children").toArray())
+        tabsIn(child.toObject(), tabs);
+}
+
+QList<OpenFolder> OpenFolders::notes(const QString &config, const QString &proc) {
+    // Electron's lock names the machine and the process holding it.
+    const QString pid = pointsTo(config + "/SingletonLock").section('-', -1);
+    if (pid.isEmpty() || !QFile::exists(proc + '/' + pid))
+        return {};
+    QList<OpenFolder> found;
+    const QJsonObject vaults = readObject(config + "/obsidian.json").value("vaults").toObject();
+    for (const QJsonValue &each : vaults) {
+        const QString vault = QDir::cleanPath(each["path"].toString());
+        // One on a server isn't read: it could hold up all the others.
+        if (!each["open"].toBool() || !vault.startsWith('/') || vault.startsWith(Mounter::root() + '/'))
+            continue;
+        const QString layout = vault + "/.obsidian/workspace.json";
+        const QJsonObject workspace = readObject(layout);
+        // Not the side panes, which are about a note rather than one.
+        QList<std::pair<QString, QString>> tabs;
+        tabsIn(workspace.value("main").toObject(), tabs);
+        tabsIn(workspace.value("floating").toObject(), tabs);
+        const QJsonArray last = workspace.value("lastOpenFiles").toArray();
+        for (const auto &[id, file] : std::as_const(tabs)) {
+            const QString path = QDir::cleanPath(vault + '/' + file);
+            if (!path.startsWith(vault + '/'))
+                continue;
+            qint64 used = 0;
+            if (id == workspace.value("active").toString())
+                used = QFileInfo(layout).lastModified().toMSecsSinceEpoch();
+            else
+                for (qsizetype i = 0; i < last.size() && !used; ++i)
+                    if (last.at(i).toString() == file)
+                        used = last.size() - i;
+            found << OpenFolder{path.section('/', 0, -2), {}, used};
+        }
     }
     return found;
 }

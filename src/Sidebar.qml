@@ -83,8 +83,8 @@ Rectangle {
     // Each plugin section's rows, then the row for its view.
     function sectionRows(section) { return section.view ? section.rows.concat([section.view]) : section.rows }
     readonly property var pluginRows: plugins.sections.reduce((all, section) => all.concat(sectionRows(section)), [])
-    // The folders open in other windows and in terminals come last, so they
-    // arrive without moving any row there already.
+    // The folders open in other windows, terminals and Obsidian come last, so
+    // they arrive without moving any row there already.
     readonly property var openFolders: typeof chooser !== "undefined" && chooser ? chooser.openFolders ?? null
                                      : typeof openElsewhere !== "undefined" ? openElsewhere : null
     readonly property var openRows: openFolders ? openFolders.folders : []
