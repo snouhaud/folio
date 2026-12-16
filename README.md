@@ -10,7 +10,7 @@ Files (`folio`) is Omarchy's file manager. It's one quiet window that follows yo
 - **Other machines** open by address: type `smb://nas` or `sftp://me@studio/srv` with Ctrl+L, or pick one from Network, which lists the SMB servers (a NAS, a Mac, a Samba box) announcing themselves on your local network. A server opens on the folders it shares, listed like any folder's, each mounted as you go into it. Pin a server, a share, or a folder on one, and it stays in the sidebar by its address, mounted or not: dimmed until it's mounted, and then, with the pointer or the keyboard on it, its icon is the button that unmounts it.
 - **Right-click** (or Alt+Enter) to open with another app, rename, duplicate, compress, share by Dropbox link, Taildrop or LocalSend, and delete. Copy and paste work with other apps, and nothing is ever overwritten.
 - **Split** the window in two with Ctrl+Alt+N to move things between folders.
-- **Stays put**: a folder another app opens, or "Show in folder", goes to the Files window already on the workspace, with Back to return; without one there, a window opens on it.
+- **Stays put**: a folder another app opens, or "Show in folder", goes to the Files window already on the workspace, with Back to return; without one there, a window opens on it. With `reuseWindow=false` at the top of `~/.config/folio/folio.conf`, under `[General]`, a window always opens.
 - **Plugins** add sidebar sections, Share entries and views; Tailscale, Dropbox and LocalSend are plugins too. [docs/plugins.md](docs/plugins.md) shows how to write one.
 
 | Columns | Preview |
@@ -47,7 +47,7 @@ org.freedesktop.impl.portal.FileChooser=folio
 
 Then `systemctl --user restart xdg-desktop-portal`. A dialog is then a Files window, with a bar along the bottom for the name to save under, Cancel and the button that answers. When the app offers a choice of filters (Images, All files), they're under the funnel beside the view buttons, or Ctrl+F. ⏎ on a file or a double click picks it, Ctrl+⏎ answers from anywhere, and Escape or closing the window cancels.
 
-At its foot, a dialog's sidebar lists the folders open in other Files windows, in terminals and of the notes open in Obsidian, the one used last first, so what you're looking at is one click from any app's dialog. A Files window's sidebar lists them too.
+At its foot, a dialog's sidebar lists the folders open in other Files windows, in terminals and of the notes open in Obsidian, the one used last first, so what you're looking at is one click from any app's dialog. A Files window's sidebar lists them too. Right-click the list to pick which of the three it's made of.
 
 Its windows have their own app id, `folio-chooser`, and open at 875×600, the size Omarchy gives its floating windows. To float and center them the way Omarchy does GTK's dialogs, add this to `~/.config/hypr/hyprland.lua`:
 

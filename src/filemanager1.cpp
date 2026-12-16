@@ -15,7 +15,8 @@ bool FileManager1::registerOn(Windows *windows) {
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (!bus.isConnected())
         return false;
-    auto *adaptor = new FileManager1(windows, Workspace(Workspace::runningSocket(), bus));
+    auto *adaptor = new FileManager1(windows);
+    adaptor->m_running = true;
     const QString path = QStringLiteral("/org/freedesktop/FileManager1");
     if (bus.registerObject(path, windows)) {
         if (bus.registerService(QStringLiteral("org.freedesktop.FileManager1")))
@@ -50,6 +51,8 @@ static void openInNewWindow(Windows *windows, const QString &folder, const QStri
 // The Folio on the active workspace goes there; without one, a new window
 // opens on that workspace.
 void FileManager1::show(const QString &folder, const QString &select) {
+    if (m_running)
+        m_workspace = Workspace(Workspace::runningSocket());
     m_workspace.show(m_windows, folder, select, [windows = m_windows, folder, select](bool shown) {
         if (!shown)
             openInNewWindow(windows, folder, select);

@@ -10,6 +10,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QSettings>
 
 #include "openfolders.h"
 #include "windows.h"
@@ -19,6 +20,8 @@ Workspace::Workspace(const QString &socket, const QDBusConnection &bus) : m_sock
 QString Workspace::runningSocket() {
     const QString instance = qEnvironmentVariable("HYPRLAND_INSTANCE_SIGNATURE");
     if (instance.isEmpty() || !QGuiApplication::platformName().startsWith("wayland"))
+        return {};
+    if (!QSettings().value("reuseWindow", true).toBool())
         return {};
     return qEnvironmentVariable("XDG_RUNTIME_DIR") + "/hypr/" + instance + "/.socket.sock";
 }
