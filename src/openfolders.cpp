@@ -22,6 +22,10 @@ static const QString servicePrefix = QStringLiteral("org.omarchy.folio.OpenFolde
 static const QString objectPath = QStringLiteral("/org/omarchy/folio/OpenFolders");
 static const QString interfaceName = QStringLiteral("org.omarchy.folio.OpenFolders");
 
+static QString ownService() {
+    return servicePrefix + QString::number(QCoreApplication::applicationPid());
+}
+
 OpenFoldersService::OpenFoldersService(Windows *windows, const QDBusConnection &bus, QObject *parent)
     : QDBusAbstractAdaptor(parent), m_windows(windows), m_bus(bus) {}
 
@@ -31,7 +35,7 @@ bool OpenFoldersService::registerOn(Windows *windows, QDBusConnection bus) {
     auto *object = new QObject(windows);
     new OpenFoldersService(windows, bus, object);
     if (bus.registerObject(objectPath, object)
-        && bus.registerService(servicePrefix + QString::number(QCoreApplication::applicationPid())))
+        && bus.registerService(ownService()))
         return true;
     delete object;
     return false;
@@ -76,6 +80,8 @@ void OpenFolders::refresh() {
     if (!m_bus.isConnected())
         return;
     m_found.clear();
+    if (m_others)
+        m_found << m_others();
     ++m_waiting;
     const QDBusMessage list = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
@@ -86,7 +92,7 @@ void OpenFolders::refresh() {
         const QDBusPendingReply<QStringList> reply = *watcher;
         if (!reply.isError())
             for (const QString &name : reply.value())
-                if (name.startsWith(servicePrefix))
+                if (name.startsWith(servicePrefix) && (!m_others || name != ownService()))
                     ask(name);
         arrived();
     });
